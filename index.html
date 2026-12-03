@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>المعمل الكيميائي</title>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0f172a;font-family:sans-serif;color:#f8fafc}
+#hud{position:fixed;top:8px;left:8px;right:8px;display:flex;flex-wrap:wrap;gap:6px;z-index:25}
+#hud button,.pad button{background:rgba(15,23,42,0.88);color:#f8fafc;border:1px solid #38bdf8;border-radius:8px;padding:7px 10px;font-size:12px}
+#bagBox{position:fixed;top:86px;right:8px;background:rgba(15,23,42,0.9);border:1px solid #475569;border-radius:10px;padding:7px 10px;font-size:12px;max-width:240px;z-index:20}
+#joyArea{width:124px;height:124px;position:fixed;left:20px;bottom:88px;width:110px;height:110px;border-radius:50%;background:rgba(30,41,59,0.7);border:2px solid #38bdf8;z-index:20;touch-action:none}
+#joyKnob{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:#38bdf8}
+.pad{display:none}
+#infoBar{position:fixed;left:8px;right:8px;bottom:8px;background:rgba(15,23,42,0.92);border:1px solid #38bdf8;border-radius:10px;padding:7px 10px;font-size:12px;z-index:20}
+</style>
+<link rel="manifest" href="manifest.json">
+</head>
+<body>
+<div id="hud">
+  <button id="takeBtn" style="display:none">التقاط القريب</button>
+  <button id="mixBtn">مزج المختار</button>
+  <button id="heatBtn">موقد التسخين</button>
+  <button id="stirBtn">تحريك</button>
+  <button id="clearBtn">تفريغ الدورق</button>
+  <button id="resetBagBtn" style="display:none">إفراغ الحقيبة</button>
+</div>
+<div id="bagBox">الحقيبة: فارغة</div>
+<div id="joyArea"><div id="joyKnob"></div></div>
+<div class="pad">
+  <button id="turnL" style="display:none">يسار</button><button id="turnR" style="display:none">يمين</button>
+  <button id="lookU" style="display:none">أعلى</button><button id="lookD" style="display:none">أسفل</button>
+  <button id="handUp" style="display:none">رفع اليد</button><button id="handDn" style="display:none">خفض اليد</button>
+</div>
+<div id="infoBar">جاهز — اقترب من الرفوف لالتقاط المواد والأدوات</div>
+<script>
+
+window.addEventListener("error", function(e) {
+  var b = document.getElementById("infoBar");
+  if (b) b.textContent = "خطأ: " + e.message;
+});
+if (typeof THREE === "undefined") {
+  var b = document.getElementById("infoBar");
+  if (b) b.textContent = "تنبيه: مكتبة THREE لم تُحمّل من الإنترنت بعد";
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f172a);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+scene.fog = new THREE.FogExp2(0x0f172a, 0.035);
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+const dl = new THREE.DirectionalLight(0xffffff, 0.9);
+dl.position.set(3.5, 8, 3.5);
+dl.castShadow = true;
+dl.shadow.mapSize.set(1024, 1024);
+const warmLamp = new THREE.PointLight(0xffedd5, 0.7, 7);
+warmLamp.position.set(0, 2.2, -1.6);
+scene.add(warmLamp);
+scene.add(dl);
+
+const fl = new THREE.Mesh(new THREE.PlaneGeometry(16, 14), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+fl.rotation.x = -Math.PI / 2;
+fl.receiveShadow = true;  scene.add(fl);
+const wm = new THREE.MeshStandardMaterial({ color: 0x334155, side: THREE.DoubleSide });
+const w1 = new THREE.Mesh(new THREE.PlaneGeometry(16, 5), wm); w1.position.set(0, 2.5, -6);
+const w2 = new THREE.Mesh(new THREE.PlaneGeometry(16, 5), wm); w2.position.set(0, 2.5, 6);
+const w3 = new THREE.Mesh(new THREE.PlaneGeometry(12, 5), wm); w3.rotation.y = Math.PI/2; w3.position.set(-8, 2.5, 0);
+const w4 = new THREE.Mesh(new THREE.PlaneGeometry(12, 5), wm); w4.rotation.y = -Math.PI/2; w4.position.set(8, 2.5, 0);
+scene.add(w1, w2, w3, w4);
+function makeTableTex() {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 220;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#0f172a"; ctx.fillRect(0, 0, 512, 220);
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 212);
+  ctx.fillStyle = "#e2e8f0"; ctx.font = "bold 22px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("PERIODIC TABLE OF ELEMENTS", 256, 36);
+  const cols = 10, rows = 4, w = 42, hCell = 34, sx = 46, sy = 56;
+  const palette = ["#0284c7", "#0ea5e9", "#14b8a6", "#f59e0b", "#8b5cf6"];
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      ctx.fillStyle = palette[(r + col) % palette.length];
+      ctx.fillRect(sx + col * 43, sy + r * 36, w, hCell);
+    }
+  }
+  return new THREE.CanvasTexture(c);
+}
+const pTable = new THREE.Mesh(
+  new THREE.PlaneGeometry(3.1, 1.15),
+  new THREE.MeshStandardMaterial({ map: makeTableTex(), roughness: 0.4 })
+);
+pTable.position.set(0, 3.72, -5.92);
+scene.add(pTable);
+
+
+const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.72, 1.15), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+bench.position.set(0, 0.36, -1.6);
+const beaker = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.64, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
+beaker.position.set(0, 1.04, -1.6);
+bench.receiveShadow = true; bench.castShadow = true; beaker.castShadow = true;
+const liqMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
+const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.32, 24), liqMat);
+liquid.position.set(0, 0.88, -1.6);
+const precMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, transparent: true, opacity: 0 });
+const precip = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.1, 24), precMat);
+precip.position.set(0, 0.77, -1.6);
+const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.08, 20), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+burner.position.set(0, 0.76, -1.6);
+const flame = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 16), new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0 }));
+flame.position.set(0, 0.88, -1.6);
+
+function makeTileTex(bg, line, dots) {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = line; ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 252);
+  if (dots) {
+    ctx.fillStyle = dots;
+    for (let i = 0; i < 180; i++) {
+      ctx.fillRect((i * 37) % 250, (i * 73) % 250, 3, 3);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(8, 7);
+  return t;
+}
+fl.material = new THREE.MeshStandardMaterial({ map: makeTileTex("#1e293b", "#334155", "#273549"), roughness: 0.35, metalness: 0.1 });
+const benchTex = makeTileTex("#18202c", "#2d3b4e", "#3b4d63");
+benchTex.repeat.set(3, 1);
+bench.material = new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.25, metalness: 0.2 });
+beaker.material = new THREE.MeshPhysicalMaterial({
+  color: 0xe0f2fe, transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.05, reflectivity: 0.9, side: THREE.DoubleSide
+});
+
+scene.add(bench, beaker, liquid, precip, burner, flame);
+const ring = new THREE.Mesh(
+  new THREE.TorusGeometry(0.24, 0.025, 12, 28),
+  new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 })
+);
+ring.rotation.x = Math.PI / 2;
+ring.position.set(0, 0.86, -1.6);
+const stirRod = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.015, 0.015, 0.55, 12),
+  new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.75 })
+);
+stirRod.position.set(0.08, 1.05, -1.6);
+stirRod.rotation.z = -0.18;
+stirRod.visible = false;
+scene.add(ring, stirRod);
+
+
+const sm = new THREE.MeshStandardMaterial({ color: 0x64748b });
+for (let r = 0; r < 0; r++) {
+  const y = 1.1 + r * 0.75;
+  const sL = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 3.2), sm); sL.position.set(-7.5, y, -1.5);
+  const sR = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 3.2), sm); sR.position.set(7.5, y, -1.5);
+  scene.add(sL, sR);
+}
+
+
+const catalog = [
+  { name: "H2O", color: 0x38bdf8, x: -7.4, y: 1.26, z: -2.6 },
+  { name: "Na", color: 0xcbd5e1, x: -7.4, y: 1.26, z: -1.8 },
+  { name: "NaOH", color: 0x94a3b8, x: -7.4, y: 1.26, z: -1.0 },
+  { name: "CuSO4", color: 0x0284c7, x: -7.4, y: 1.26, z: -0.2 },
+  { name: "HCl", color: 0xa3e635, x: -7.4, y: 2.01, z: -2.6 },
+  { name: "FeCl3", color: 0xd97706, x: -7.4, y: 2.01, z: -1.8 },
+  { name: "KI", color: 0xfef08a, x: -7.4, y: 2.01, z: -1.0 },
+  { name: "Pb(NO3)2", color: 0xf8fafc, x: -7.4, y: 2.01, z: -0.2 },
+  { name: "موقد", color: 0xf97316, x: 7.4, y: 1.26, z: -2.2 },
+  { name: "محرك", color: 0x22c55e, x: 7.4, y: 1.26, z: -1.2 },
+  { name: "دورق_احتياط", color: 0x60a5fa, x: 7.4, y: 2.01, z: -1.7 }
+];
+const shelfItems = catalog.map(it => {
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.105, 0.125, 0.23, 18),
+    new THREE.MeshStandardMaterial({ color: it.color, roughness: 0.35, metalness: 0.15 })
+  );
+  m.position.set(it.x, it.y, it.z);
+  m.castShadow = true;
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+  );
+  cap.position.set(it.x, it.y + 0.14, it.z);
+  scene.add(m, cap);
+  return { ...it, mesh: m };
+});
+
+function makeLabel(text) {
+  const c = document.createElement("canvas");
+  c.width = 192; c.height = 64;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "rgba(15,23,42,0.88)";
+  ctx.fillRect(0, 0, 192, 64);
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 188, 60);
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "bold 26px sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, 96, 34);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
+  sp.scale.set(0.45, 0.15, 1);
+  return sp;
+}
+shelfItems.forEach(it => {
+  const lbl = makeLabel(it.name);
+  lbl.position.set(it.x, it.y + 0.28, it.z);
+  scene.add(lbl);
+});
+
+
+const smokes = [];
+function spawnSmoke(n, col) {
+  for (let i = 0; i < n; i++) {
+    const sm = new THREE.Mesh(
+      new THREE.SphereGeometry(0.05, 10, 10),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35 })
+    );
+    sm.position.set((Math.random() - 0.5) * 0.35, 1.25 + Math.random() * 0.1, -1.6 + (Math.random() - 0.5) * 0.35);
+    scene.add(sm);
+    smokes.push({ m: sm, vy: 0.008 + Math.random() * 0.01, life: 75 + Math.random() * 45 });
+  }
+}
+const streamMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0 });
+const pourStream = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.012, 0.75, 10), streamMat);
+pourStream.position.set(0.22, 1.38, -1.6);
+pourStream.rotation.z = -0.25;
+scene.add(pourStream);
+let shakeT = 0;
+
+
+for (let r = 0; r < 0; r++) {
+  const y = 1.15 + r * 0.78;
+  const bShelf = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.08, 0.55), sm);
+  bShelf.position.set(0, y, -5.65);
+  scene.add(bShelf);
+}
+const moreItems = [
+  { name: "AgNO3", color: 0xe2e8f0, x: -1.4, y: 1.32, z: -5.55 },
+  { name: "CaCO3", color: 0xf8fafc, x: -0.45, y: 1.32, z: -5.55 },
+  { name: "NH4Cl", color: 0x38bdf8, x: 0.45, y: 1.32, z: -5.55 },
+  { name: "CH3COOH", color: 0xfde047, x: 1.4, y: 1.32, z: -5.55 },
+  { name: "ماصة", color: 0x38bdf8, x: -1.1, y: 2.1, z: -5.55 },
+  { name: "أنبوب_اختبار", color: 0x93c5fd, x: 0, y: 2.1, z: -5.55 },
+  { name: "مخبار_مدرج", color: 0x60a5fa, x: 1.1, y: 2.1, z: -5.55 }
+];
+moreItems.forEach(it => {
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.105, 0.125, 0.23, 18),
+    new THREE.MeshStandardMaterial({ color: it.color, roughness: 0.35, metalness: 0.15 })
+  );
+  m.position.set(it.x, it.y, it.z);
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+  );
+  cap.position.set(it.x, it.y + 0.14, it.z);
+  const lbl = makeLabel(it.name);
+  lbl.position.set(it.x, it.y + 0.28, it.z);
+  scene.add(m, cap, lbl);
+  shelfItems.push({ ...it, mesh: m });
+});
+
+
+for (let r = 0; r < 0; r++) {
+  const y = 0.85 + r * 0.58;
+  const sL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.07, 4.4), sm);
+  sL.position.set(-7.55, y, -1.2);
+  const sR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.07, 4.4), sm);
+  sR.position.set(7.55, y, -1.2);
+  const sB = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.07, 0.55), sm);
+  sB.position.set(0, y, -5.65);
+  scene.add(sL, sR, sB);
+}
+
+
+const zoneItems = [
+  // عناصر كيميائية (اليسار)
+  { name: "Na", color: 0xcbd5e1, x: -7.42, y: 0.99, z: -2.8 },
+  { name: "K", color: 0x94a3b8, x: -7.42, y: 0.99, z: -1.6 },
+  { name: "Ca", color: 0xe2e8f0, x: -7.42, y: 0.99, z: -0.4 },
+  { name: "Mg", color: 0xf1f5f9, x: -7.42, y: 1.57, z: -2.8 },
+  { name: "Zn", color: 0x64748b, x: -7.42, y: 1.57, z: -1.6 },
+  { name: "Fe", color: 0x78716c, x: -7.42, y: 1.57, z: -0.4 },
+  { name: "Cu", color: 0xea580c, x: -7.42, y: 2.15, z: -2.8 },
+  { name: "Al", color: 0xd1d5db, x: -7.42, y: 2.15, z: -1.6 },
+  { name: "Ag", color: 0xf8fafc, x: -7.42, y: 2.15, z: -0.4 },
+  { name: "Pb", color: 0x475569, x: -7.42, y: 2.73, z: -2.8 },
+  { name: "Cl2", color: 0xa3e635, x: -7.42, y: 2.73, z: -1.6 },
+  { name: "I2", color: 0x6b21a8, x: -7.42, y: 2.73, z: -0.4 },
+
+  // مركبات كيميائية (الخلف)
+  { name: "H2O", color: 0x38bdf8, x: -2.1, y: 0.99, z: -5.55 },
+  { name: "NaOH", color: 0x94a3b8, x: -1.05, y: 0.99, z: -5.55 },
+  { name: "CuSO4", color: 0x0284c7, x: 0.0, y: 0.99, z: -5.55 },
+  { name: "HCl", color: 0x84cc16, x: 1.05, y: 0.99, z: -5.55 },
+  { name: "FeCl3", color: 0xd97706, x: 2.1, y: 0.99, z: -5.55 },
+  { name: "KI", color: 0xfef08a, x: -2.1, y: 1.57, z: -5.55 },
+  { name: "Pb(NO3)2", color: 0xf8fafc, x: -1.05, y: 1.57, z: -5.55 },
+  { name: "AgNO3", color: 0xe2e8f0, x: 0.0, y: 1.57, z: -5.55 },
+  { name: "CaCO3", color: 0xf1f5f9, x: 1.05, y: 1.57, z: -5.55 },
+  { name: "NH4Cl", color: 0x38bdf8, x: 2.1, y: 1.57, z: -5.55 },
+  { name: "CH3COOH", color: 0xfde047, x: -1.5, y: 2.15, z: -5.55 },
+  { name: "Na2CO3", color: 0xbae6fd, x: -0.5, y: 2.15, z: -5.55 },
+  { name: "KMnO4", color: 0x7e22ce, x: 0.5, y: 2.15, z: -5.55 },
+  { name: "H2SO4", color: 0xfacc15, x: 1.5, y: 2.15, z: -5.55 },
+
+  // أدوات مخبرية (اليمين)
+  { name: "موقد", color: 0xf97316, x: 7.42, y: 0.99, z: -2.8 },
+  { name: "محرك", color: 0x22c55e, x: 7.42, y: 0.99, z: -1.6 },
+  { name: "دورق_احتياط", color: 0x60a5fa, x: 7.42, y: 0.99, z: -0.4 },
+  { name: "ماصة", color: 0x38bdf8, x: 7.42, y: 1.57, z: -2.8 },
+  { name: "أنبوب_اختبار", color: 0x93c5fd, x: 7.42, y: 1.57, z: -1.6 },
+  { name: "مخبار_مدرج", color: 0x60a5fa, x: 7.42, y: 1.57, z: -0.4 },
+  { name: "قمع", color: 0x7dd3fc, x: 7.42, y: 2.15, z: -2.8 },
+  { name: "سحاحة", color: 0x38bdf8, x: 7.42, y: 2.15, z: -1.6 },
+  { name: "حامل_ثلاثي", color: 0x94a3b8, x: 7.42, y: 2.15, z: -0.4 },
+  { name: "ميزان", color: 0x10b981, x: 7.42, y: 2.73, z: -2.8 },
+  { name: "قطارة", color: 0xf59e0b, x: 7.42, y: 2.73, z: -1.6 },
+  { name: "مبرد_مكثف", color: 0x60a5fa, x: 7.42, y: 2.73, z: -0.4 }
+];
+zoneItems.forEach(it => {
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.105, 0.125, 0.23, 18),
+    new THREE.MeshStandardMaterial({ color: it.color, roughness: 0.35, metalness: 0.15 })
+  );
+  m.position.set(it.x, it.y, it.z);
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+  );
+  cap.position.set(it.x, it.y + 0.14, it.z);
+  const lbl = makeLabel(it.name);
+  lbl.position.set(it.x, it.y + 0.28, it.z);
+  scene.add(m, cap, lbl);
+  shelfItems.push({ ...it, mesh: m });
+});
+
+
+const cleanShelfMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.25 });
+for (let r = 0; r < 6; r++) {
+  const y = 0.85 + r * 0.56;
+  const sL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 4.4), cleanShelfMat);
+  sL.position.set(-7.55, y, -1.2);
+  const sR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 4.4), cleanShelfMat);
+  sR.position.set(7.55, y, -1.2);
+  const sB = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.06, 0.52), cleanShelfMat);
+  sB.position.set(0, y, -5.65);
+  scene.add(sL, sR, sB);
+}
+
+function buildToolMesh(it, g){
+  const mMat = new THREE.MeshStandardMaterial({color:0x94a3b8,metalness:0.7,roughness:0.25});
+  const cMat = new THREE.MeshStandardMaterial({color:it.color,metalness:0.35,roughness:0.3});
+  const gMat = new THREE.MeshPhysicalMaterial({color:0xdbeafe,transparent:true,opacity:0.48,roughness:0.1});
+  if(it.name.includes("موقد")){
+    const b=new THREE.Mesh(new THREE.CylinderGeometry(0.11,0.13,0.05,16),mMat);b.position.y=0.025;
+    const t=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.04,0.16,14),cMat);t.position.y=0.12;
+    const f=new THREE.Mesh(new THREE.ConeGeometry(0.045,0.08,12),new THREE.MeshBasicMaterial({color:0xf97316}));f.position.y=0.23;
+    g.add(b,t,f);return t;
+  }
+  if(it.name.includes("محرك")){
+    const r=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.018,0.24,12),new THREE.MeshPhysicalMaterial({color:0xf8fafc,transparent:true,opacity:0.75}));
+    r.position.y=0.12;r.rotation.z=0.18;g.add(r);return r;
+  }
+  if(it.name.includes("قمع")){
+    const c=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.13,16,1,true),gMat);c.position.y=0.16;c.rotation.x=Math.PI;
+    const s=new THREE.Mesh(new THREE.CylinderGeometry(0.022,0.022,0.1,12),gMat);s.position.y=0.05;g.add(c,s);return c;
+  }
+  if(it.name.includes("ميزان")){
+    const p=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.06,0.16),cMat);p.position.y=0.03;
+    const pan=new THREE.Mesh(new THREE.CylinderGeometry(0.085,0.085,0.015,18),mMat);pan.position.y=0.075;g.add(p,pan);return p;
+  }
+  const tube=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.055,0.2,16),gMat);tube.position.y=0.1;
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.056,0.01,8,16),cMat);ring.position.y=0.16;ring.rotation.x=Math.PI/2;
+  g.add(tube,ring);return tube;
+}
+function mkItem(it){const g=new THREE.Group();g.position.set(it.x,it.y,it.z);const c=it.kind==="element"?new THREE.DodecahedronGeometry(0.085,0):new THREE.CylinderGeometry(0.09,0.1,0.19,16);const mat=it.kind==="compound"?new THREE.MeshPhysicalMaterial({color:it.color,transparent:true,opacity:0.78,roughness:0.15}):new THREE.MeshStandardMaterial({color:it.color,metalness:it.kind==="element"?0.75:0.4,roughness:0.3});const m=new THREE.Mesh(c,mat);m.position.y=0.095;g.add(m);if(it.kind==="compound"){const cap=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,0.04,12),new THREE.MeshStandardMaterial({color:0x0f172a}));cap.position.y=0.21;g.add(cap);}scene.add(g);const lbl=makeLabel(it.name);lbl.position.set(it.x,it.y+0.31,it.z);scene.add(lbl);return{...it,mesh:m};}const labCat=[];
+labCat.push(
+{name:"Na",kind:"element",color:0xcbd5e1,x:-7.42,y:0.88,z:-2.8},{name:"K",kind:"element",color:0x94a3b8,x:-7.42,y:0.88,z:-1.6},{name:"Ca",kind:"element",color:0xe2e8f0,x:-7.42,y:0.88,z:-0.4},
+{name:"Mg",kind:"element",color:0xf1f5f9,x:-7.42,y:1.44,z:-2.8},{name:"Zn",kind:"element",color:0x64748b,x:-7.42,y:1.44,z:-1.6},{name:"Fe",kind:"element",color:0x78716c,x:-7.42,y:1.44,z:-0.4},
+{name:"Cu",kind:"element",color:0xea580c,x:-7.42,y:2.0,z:-2.8},{name:"Al",kind:"element",color:0xd1d5db,x:-7.42,y:2.0,z:-1.6},{name:"Ag",kind:"element",color:0xf8fafc,x:-7.42,y:2.0,z:-0.4},
+{name:"Pb",kind:"element",color:0x475569,x:-7.42,y:2.56,z:-2.8},{name:"Cl2",kind:"element",color:0xa3e635,x:-7.42,y:2.56,z:-1.6},{name:"I2",kind:"element",color:0x6b21a8,x:-7.42,y:2.56,z:-0.4},
+{name:"H2O",kind:"compound",color:0x38bdf8,x:-2.1,y:0.88,z:-5.55},{name:"NaOH",kind:"compound",color:0x94a3b8,x:-1.05,y:0.88,z:-5.55},{name:"CuSO4",kind:"compound",color:0x0284c7,x:0,y:0.88,z:-5.55},
+{name:"HCl",kind:"compound",color:0x84cc16,x:1.05,y:0.88,z:-5.55},{name:"FeCl3",kind:"compound",color:0xd97706,x:2.1,y:0.88,z:-5.55},{name:"KI",kind:"compound",color:0xfef08a,x:-2.1,y:1.44,z:-5.55},
+{name:"Pb(NO3)2",kind:"compound",color:0xf8fafc,x:-1.05,y:1.44,z:-5.55},{name:"AgNO3",kind:"compound",color:0xe2e8f0,x:0,y:1.44,z:-5.55},{name:"CaCO3",kind:"compound",color:0xf1f5f9,x:1.05,y:1.44,z:-5.55},
+{name:"NH4Cl",kind:"compound",color:0x38bdf8,x:2.1,y:1.44,z:-5.55},{name:"CH3COOH",kind:"compound",color:0xfde047,x:-1.5,y:2.0,z:-5.55},{name:"Na2CO3",kind:"compound",color:0xbae6fd,x:-0.5,y:2.0,z:-5.55},
+{name:"KMnO4",kind:"compound",color:0x7e22ce,x:0.5,y:2.0,z:-5.55},{name:"H2SO4",kind:"compound",color:0xfacc15,x:1.5,y:2.0,z:-5.55}
+);
+labCat.push(
+{name:"موقد",kind:"tool",color:0xf97316,x:7.42,y:0.88,z:-2.8},{name:"محرك",kind:"tool",color:0x22c55e,x:7.42,y:0.88,z:-1.6},{name:"دورق_احتياط",kind:"tool",color:0x60a5fa,x:7.42,y:0.88,z:-0.4},
+{name:"ماصة",kind:"tool",color:0x38bdf8,x:7.42,y:1.44,z:-2.8},{name:"أنبوب_اختبار",kind:"tool",color:0x93c5fd,x:7.42,y:1.44,z:-1.6},{name:"مخبار_مدرج",kind:"tool",color:0x60a5fa,x:7.42,y:1.44,z:-0.4},
+{name:"قمع",kind:"tool",color:0x7dd3fc,x:7.42,y:2.0,z:-2.8},{name:"سحاحة",kind:"tool",color:0x38bdf8,x:7.42,y:2.0,z:-1.6},{name:"حامل_ثلاثي",kind:"tool",color:0x94a3b8,x:7.42,y:2.0,z:-0.4},
+{name:"ميزان",kind:"tool",color:0x10b981,x:7.42,y:2.56,z:-2.8},{name:"قطارة",kind:"tool",color:0xf59e0b,x:7.42,y:2.56,z:-1.6},{name:"مبرد_مكثف",kind:"tool",color:0x60a5fa,x:7.42,y:2.56,z:-0.4}
+);shelfItems.splice(0, shelfItems.length, ...labCat.map(mkItem));
+for(const[t,p]of[["عناصر",[-7.35,3.3,-1.6]],["مركبات",[0,3.3,-5.55]],["أدوات",[7.35,3.3,-1.6]]]){const s=makeLabel(t);s.scale.set(1,0.34,1);s.position.set(...p);scene.add(s);}
+const bubbles = [];
+function spawnBubbles(n, hex) {
+  for (let i = 0; i < n; i++) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), new THREE.MeshBasicMaterial({ color: hex }));
+    b.position.set((Math.random() - 0.5) * 0.4, 0.8 + Math.random() * 0.15, -1.6 + (Math.random() - 0.5) * 0.4);
+    scene.add(b);
+    bubbles.push({ mesh: b, vy: 0.006 + Math.random() * 0.012, life: 60 + Math.random() * 40 });
+  }
+}
+const player = { x: 0, z: 0.25, eyeY: 3.45, yaw: 0, pitch: -1.08 };
+const handPivot = new THREE.Group();
+const handTool = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 0.26, 16), new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 }));
+handTool.position.set(0, -0.1, 0);
+handPivot.add(handTool);
+handPivot.position.set(0.45, -0.35, -0.8);
+camera.add(handPivot);
+scene.add(camera);
+
+
+const bag = [];
+let heating = false, handY = 0, pourT = 0, turnDir = 0, pitchDir = 0, vec = { x: 0, y: 0 }, drag = false;
+const setInfo = t => { document.getElementById("infoBar").textContent = t; };
+const refreshBag = () => { document.getElementById("bagBox").textContent = bag.length ? "الحقيبة: " + bag.join(" ، ") : "الحقيبة: فارغة"; };
+
+document.getElementById("takeBtn").onclick = () => {
+  let near = null, best = 2.8;
+  shelfItems.forEach(it => { const d = Math.hypot(it.x - player.x, it.z - player.z); if (d < best) { best = d; near = it; } });
+  if (!near) { setInfo("اقترب من أحد الرفوف الجانبية لالتقاط مادة أو أداة"); return; }
+  bag.push(near.name); handTool.material.color.setHex(near.color); refreshBag();
+  setInfo("تم التقاط: " + near.name);
+};
+
+document.getElementById("mixBtn").onclick = () => {
+  const ch = bag.filter(x => !["موقد", "محرك", "دورق_احتياط", "ماصة", "أنبوب_اختبار", "مخبار_مدرج", "قمع", "سحاحة", "حامل_ثلاثي", "ميزان", "قطارة", "مبرد_مكثف"].includes(x));
+  if (ch.length < 2) { setInfo("التقط مادتين على الأقل من الرفوف قبل المزج"); return; }
+  const a = ch[ch.length - 2], b = ch[ch.length - 1]; pourT = 1; pourStream.material.opacity = 0.75; spawnSmoke(10, 0xe2e8f0); if (a === 'Na' || b === 'Na') shakeT = 1; liquid.scale.y = Math.min(1.65, liquid.scale.y + 0.18);
+  let eq = a + " + " + b, dsc = "تم المزج في الدورق";
+  if ((a==="CuSO4"&&b==="NaOH")||(a==="NaOH"&&b==="CuSO4")) { eq="CuSO4 + 2NaOH -> Cu(OH)2 + Na2SO4"; dsc="راسب أزرق"; liqMat.color.setHex(0x60a5fa); precMat.color.setHex(0x0284c7); precMat.opacity=0.92; spawnBubbles(14,0xbae6fd); }
+  else if ((a==="Na"&&b==="H2O")||(a==="H2O"&&b==="Na")) { eq="2Na + 2H2O -> 2NaOH + H2"; dsc="فقاعات غاز"; liqMat.color.setHex(0x93c5fd); precMat.opacity=0; spawnBubbles(35,0xffffff); }
+  else if ((a==="FeCl3"&&b==="NaOH")||(a==="NaOH"&&b==="FeCl3")) { eq="FeCl3 + 3NaOH -> Fe(OH)3 + 3NaCl"; dsc="راسب بني محمر"; liqMat.color.setHex(0xd97706); precMat.color.setHex(0x7c2d12); precMat.opacity=0.92; spawnBubbles(12,0xfde68a); }
+  else if ((a==="KI"&&b==="Pb(NO3)2")||(a==="Pb(NO3)2"&&b==="KI")) { eq="2KI + Pb(NO3)2 -> PbI2 + 2KNO3"; dsc="راسب أصفر ذهبي"; liqMat.color.setHex(0xfacc15); precMat.color.setHex(0xeab308); precMat.opacity=0.95; spawnBubbles(14,0xfef08a); }
+  else if ((a==="HCl"&&b==="NaOH")||(a==="NaOH"&&b==="HCl")) { eq="HCl + NaOH -> NaCl + H2O"; dsc="تفاعل تعادل"; liqMat.color.setHex(0x38bdf8); precMat.opacity=0; spawnBubbles(16,0xe0f2fe); }
+  else { liqMat.color.setHex(0x34d399); precMat.opacity=0.35; spawnBubbles(10,0xa7f3d0); }
+  setInfo(eq + " | " + dsc);
+};
+
+document.getElementById("heatBtn").onclick = () => {
+  if (!bag.includes("موقد")) { setInfo("التقط أداة الموقد من الرف الأيمن أولاً"); return; }
+  heating = !heating; flame.material.opacity = heating ? 0.85 : 0;
+  setInfo(heating ? "الموقد يعمل" : "الموقد متوقف");
+  if (heating) spawnBubbles(20, 0xfef9c3);
+};
+document.getElementById("stirBtn").onclick = () => {
+  if (!bag.includes("محرك")) { setInfo("التقط أداة المحرك من الرف الأيمن أولاً"); return; }
+  pourT = 0.7; stirRod.visible = true; setTimeout(() => { stirRod.visible = false; }, 1400); spawnBubbles(18, 0xe0f2fe); setInfo("يتم تحريك المحلول بالقضيب الزجاجي");
+};
+document.getElementById("clearBtn").onclick = () => { heating = false; flame.material.opacity = 0; liqMat.color.setHex(0x38bdf8); precMat.opacity = 0; liquid.scale.y = 1; stirRod.visible = false; setInfo("تم تفريغ الدورق"); };
+document.getElementById("resetBagBtn").onclick = () => { bag.length = 0; refreshBag(); setInfo("تم إفراغ الحقيبة"); };
+
+
+document.getElementById("handUp").onclick = () => { handY = Math.min(0.32, handY + 0.08); };
+document.getElementById("handDn").onclick = () => { handY = Math.max(-0.25, handY - 0.08); };
+document.getElementById("turnL").onpointerdown = () => { turnDir = 1; };
+document.getElementById("turnR").onpointerdown = () => { turnDir = -1; };
+document.getElementById("lookU").onpointerdown = () => { pitchDir = 1; };
+document.getElementById("lookD").onpointerdown = () => { pitchDir = -1; };
+addEventListener("pointerup", () => { turnDir = 0; pitchDir = 0; });
+
+const joyArea = document.getElementById("joyArea"), joyKnob = document.getElementById("joyKnob");
+joyArea.addEventListener("pointerdown", e => { drag = true; updJoy(e); });
+addEventListener("pointermove", e => { if (drag) updJoy(e); });
+addEventListener("pointerup", () => { drag = false; vec = { x: 0, y: 0 }; joyKnob.style.left = "35px"; joyKnob.style.top = "35px"; });
+function updJoy(e) {
+  const r = joyArea.getBoundingClientRect();
+  let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const d = Math.hypot(dx, dy); if (d > 35) { dx = dx / d * 35; dy = dy / d * 35; }
+  joyKnob.style.left = (35 + dx) + "px"; joyKnob.style.top = (35 + dy) + "px";
+  vec.x = dx / 35; vec.y = dy / 35;
+}
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let lookDrag = false, lx = 0, ly = 0;
+
+renderer.domElement.addEventListener("pointerdown", e => {
+  if (e.target.closest("#joyArea")) return;
+  lookDrag = true;
+  lx = e.clientX; ly = e.clientY;
+});
+
+renderer.domElement.addEventListener("pointermove", e => {
+  if (!lookDrag) return;
+  const dx = e.clientX - lx, dy = e.clientY - ly;
+  lx = e.clientX; ly = e.clientY;
+  player.yaw = (player.yaw - dx * 0.055) % (Math.PI * 2);
+  player.pitch = Math.max(-1.55, Math.min(1.2, player.pitch - dy * 0.042));
+});
+
+renderer.domElement.addEventListener("pointerup", e => {
+  if (!lookDrag) return;
+  const moved = Math.hypot(e.clientX - lx, e.clientY - ly);
+  lookDrag = false;
+  if (moved < 8) {
+    const r = renderer.domElement.getBoundingClientRect();
+    pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const meshes = shelfItems.map(s => s.mesh);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (hits.length > 0) {
+      const hitObj = hits[0].object;
+      const found = shelfItems.find(s => s.mesh === hitObj);
+      if (found) {
+        const dist = Math.hypot(found.x - player.x, found.z - player.z);
+        if (dist <= 4.2) {
+          bag.push(found.name);
+          handTool.material.color.setHex(found.color);
+          refreshBag();
+          setInfo("تم التقاط " + found.name + " باللمس المباشر");
+        } else {
+          setInfo("اقترب أكثر من " + found.name + " لالتقاطه");
+        }
+      }
+    }
+  }
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  player.yaw += turnDir * 0.03;
+  player.pitch = Math.max(-1.45, Math.min(0.75, player.pitch + pitchDir * 0.025));
+  if (Math.hypot(vec.x, vec.y) > 0.05) {
+    const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw), rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
+    player.yaw = (player.yaw - vec.x * 0.16) % (Math.PI * 2);
+    const nx = Math.max(-6.6, Math.min(6.6, player.x - fx * vec.y * 0.34));
+    const nz = Math.max(-5.1, Math.min(5.1, player.z - fz * vec.y * 0.34));
+    if (!((nx > -2.1 && nx < 2.1) && (nz > -2.4 && nz < -0.8))) { player.x = nx; player.z = nz; }
+  }
+  camera.position.set(player.x, player.eyeY, player.z);
+  camera.rotation.order = "YXZ"; camera.rotation.y = player.yaw; camera.rotation.x = player.pitch;
+  handPivot.position.y = -0.35 + handY;
+  handPivot.rotation.x = pourT > 0 ? (pourT -= 0.03, Math.sin(pourT * Math.PI) * 0.85) : 0;
+  if (heating) { flame.scale.y = 0.85 + Math.sin(performance.now() * 0.02) * 0.25; if (Math.random() < 0.25) spawnBubbles(2, 0xfef9c3); }
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    bubbles[i].mesh.position.y += bubbles[i].vy;
+    if (--bubbles[i].life <= 0 || bubbles[i].mesh.position.y > 1.2) { scene.remove(bubbles[i].mesh); bubbles.splice(i, 1); }
+  }
+  if (typeof stirRod !== "undefined" && stirRod.visible) {
+    stirRod.rotation.y += 0.25;
+  }
+  if (typeof warmLamp !== "undefined") {
+    warmLamp.intensity = heating ? 1.4 + Math.sin(performance.now() * 0.03) * 0.25 : 0.5;
+  }
+  
+  if (typeof pourStream !== "undefined") {
+    pourStream.material.opacity = Math.max(0, pourStream.material.opacity - 0.035);
+  }
+  if (typeof shakeT !== "undefined" && shakeT > 0) {
+    shakeT = Math.max(0, shakeT - 0.04);
+    const s = Math.sin(performance.now() * 0.08) * 0.025 * shakeT;
+    beaker.position.x = s; liquid.position.x = s; precip.position.x = s;
+  } else if (typeof beaker !== "undefined") {
+    beaker.position.x = 0; liquid.position.x = 0; precip.position.x = 0;
+  }
+  if (typeof heating !== "undefined" && heating && typeof spawnSmoke === "function" && Math.random() < 0.16) {
+    spawnSmoke(1, 0xf1f5f9);
+  }
+  if (typeof smokes !== "undefined") {
+    for (let i = smokes.length - 1; i >= 0; i--) {
+      const k = smokes[i];
+      k.m.position.y += k.vy;
+      k.m.scale.multiplyScalar(1.015);
+      k.m.material.opacity = Math.max(0, k.m.material.opacity - 0.004);
+      if (--k.life <= 0 || k.m.material.opacity <= 0.01) {
+        scene.remove(k.m);
+        smokes.splice(i, 1);
+      }
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(() => {}));
+}
+</script>
+</body>
+</html>

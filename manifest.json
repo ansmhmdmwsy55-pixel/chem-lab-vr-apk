@@ -1,0 +1,9 @@
+{
+  "name": "المعمل الكيميائي الافتراضي",
+  "short_name": "ChemLab VR",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090d16",
+  "theme_color": "#090d16"
+}
